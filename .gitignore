@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.jks
+*.p12
+*.keystore
+.env
+.env.*
+!.env.example
+.DS_Store

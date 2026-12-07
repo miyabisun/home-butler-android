@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Home Butler</string>
+    <string name="share_target_label">Home Butlerへ送信</string>
+    <string name="notification_service_label">Home Butler 決済通知転送</string>
+    <string name="update_checking">更新を確認しています…</string>
+    <string name="update_up_to_date">最新バージョンです（v%1$s）</string>
+    <string name="update_available_title">新しいバージョン v%1$s</string>
+    <string name="update_available_msg">現在 v%1$s → 最新 v%2$s（%3$s）</string>
+    <string name="update_download_action">更新する</string>
+    <string name="update_downloading">v%1$s をダウンロードしています…</string>
+    <string name="update_installing">インストールを準備しています…</string>
+    <string name="update_permission_title">インストール許可が必要です</string>
+    <string name="update_permission_msg">アプリ内更新のため「不明なアプリのインストール」を許可してください。</string>
+    <string name="update_open_settings">設定を開く</string>
+    <string name="update_failed">更新に失敗しました: %1$s</string>
+</resources>

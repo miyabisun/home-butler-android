@@ -1,9 +1,16 @@
 package dev.miyabisun.homebutler
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,16 +47,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import dev.miyabisun.homebutler.ui.HomeButlerTheme
 import dev.miyabisun.homebutler.ui.LocalButlerPalette
 import java.util.concurrent.Executors
 
-private sealed interface ShareSheetState {
+internal sealed interface ShareSheetState {
     data class Working(val message: String) : ShareSheetState
     data class Completed(
         val fileNames: List<String>,
         val summaries: List<String>,
         val hasShortfall: Boolean,
+        val isDocumentOnly: Boolean = false,
+        val deletablePhotoUris: List<Uri> = emptyList(),
+        val deleteNotice: String? = null,
     ) : ShareSheetState
 
     data class QueuedOffline(
@@ -64,6 +75,45 @@ private sealed interface ShareSheetState {
     ) : ShareSheetState
 }
 
+internal object ShareOutcomeEvaluator {
+    fun buildState(
+        fileNames: List<String>,
+        summaries: List<String>,
+        anyShortfall: Boolean,
+        isDocumentOnly: Boolean,
+        queuedOffline: Int,
+        pendingTotal: Int,
+        lastRetryReason: String,
+        permanentErrors: List<String>,
+        resolvedDeletablePhotoUris: List<Uri>,
+    ): ShareSheetState = when {
+        queuedOffline > 0 -> ShareSheetState.QueuedOffline(
+            fileNames = fileNames,
+            pendingCount = pendingTotal,
+            reason = lastRetryReason,
+        )
+        permanentErrors.isNotEmpty() && summaries.isEmpty() -> ShareSheetState.Failed(
+            title = "取り込みに失敗しました",
+            detail = permanentErrors.joinToString("\n"),
+        )
+        else -> ShareSheetState.Completed(
+            fileNames = fileNames,
+            summaries = summaries,
+            hasShortfall = anyShortfall,
+            isDocumentOnly = isDocumentOnly,
+            deletablePhotoUris = resolvedDeletablePhotoUris,
+        )
+    }
+
+    fun shouldAutoPromptDelete(
+        state: ShareSheetState,
+        autoPromptSettingEnabled: Boolean,
+    ): Boolean =
+        autoPromptSettingEnabled &&
+            state is ShareSheetState.Completed &&
+            state.deletablePhotoUris.isNotEmpty()
+}
+
 class ShareReceiveActivity : ComponentActivity() {
     private lateinit var configStore: ButlerConfigStore
     private lateinit var repository: IngestQueueRepository
@@ -73,6 +123,31 @@ class ShareReceiveActivity : ComponentActivity() {
     private var sheetState by mutableStateOf<ShareSheetState>(
         ShareSheetState.Working("共有ファイルを受け取っています…"),
     )
+    private var pendingDeleteUris: List<Uri> = emptyList()
+    private var autoDeletePrompted: Boolean = false
+
+    private val deleteRequestLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            finish()
+        }
+        // On cancel (RESULT_CANCELED), remain on the Completed bottom sheet without showing an error.
+    }
+
+    private val readMediaImagesPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val uris = pendingDeleteUris
+        pendingDeleteUris = emptyList()
+        val granted = results[Manifest.permission.READ_MEDIA_IMAGES] == true ||
+            results[Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED] == true
+        if (granted && uris.isNotEmpty()) {
+            launchMediaStoreDeleteRequest(uris, allowPermissionRequest = false)
+        } else if (uris.isNotEmpty()) {
+            updateCompletedDeleteNotice("写真の読み取り権限が許可されていないため、元の写真を削除できませんでした。")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +168,9 @@ class ShareReceiveActivity : ComponentActivity() {
                         )
                         finish()
                     },
+                    onDeleteOriginalPhotos = { uris ->
+                        launchMediaStoreDeleteRequest(uris, allowPermissionRequest = true)
+                    },
                 )
             }
         }
@@ -103,6 +181,8 @@ class ShareReceiveActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingDeleteUris = emptyList()
+        autoDeletePrompted = false
         handleShareIntent(intent)
     }
 
@@ -116,7 +196,7 @@ class ShareReceiveActivity : ComponentActivity() {
         if (uris.isEmpty()) {
             sheetState = ShareSheetState.Failed(
                 title = "共有ファイルが見つかりません",
-                detail = "Moneytree の明細（CSV / XLSX）または請求 PDF を共有してください。",
+                detail = "Moneytree の明細（CSV / XLSX）、請求 PDF、または書類画像（JPEG / PNG / WebP）を共有してください。",
             )
             return
         }
@@ -125,25 +205,24 @@ class ShareReceiveActivity : ComponentActivity() {
         val intentMime = incoming?.type
 
         ioExecutor.execute {
-            val serverUrl = configStore.load().serverUrl
-            val enqueued = mutableListOf<IngestQueueItem>()
-            val readErrors = mutableListOf<String>()
+            val config = configStore.load()
+            val batch = repository.enqueueBatch(uris, intentMime)
 
-            for (uri in uris) {
-                runCatching {
-                    repository.enqueueFromUri(uri, intentMime)
-                }.onSuccess { item ->
-                    enqueued += item
-                }.onFailure { err ->
-                    readErrors += (err.message ?: err.javaClass.simpleName)
+            if (batch.rejectionError != null) {
+                runOnUiThread {
+                    sheetState = ShareSheetState.Failed(
+                        title = "送信できません",
+                        detail = batch.rejectionError,
+                    )
                 }
+                return@execute
             }
 
-            if (enqueued.isEmpty()) {
+            if (batch.entries.isEmpty()) {
                 runOnUiThread {
                     sheetState = ShareSheetState.Failed(
                         title = "共有ファイルを読み込めませんでした",
-                        detail = readErrors.firstOrNull() ?: "アクセス権または形式を確認してください。",
+                        detail = batch.readErrors.firstOrNull() ?: "アクセス権または形式を確認してください。",
                     )
                 }
                 return@execute
@@ -151,22 +230,29 @@ class ShareReceiveActivity : ComponentActivity() {
 
             val summaries = mutableListOf<String>()
             var anyShortfall = false
+            var allSucceededAreDocuments = true
             var queuedOffline = 0
             var lastRetryReason = ""
             val permanentErrors = mutableListOf<String>()
+            val succeededSourceUris = mutableListOf<Pair<Uri, String>>()
 
-            for (item in enqueued) {
-                when (val outcome = repository.uploadItem(item.id, serverUrl)) {
+            for (entry in batch.entries) {
+                when (val outcome = repository.uploadItem(entry.item.id, config.serverUrl)) {
                     is UploadOutcome.Succeeded -> {
                         summaries += outcome.summary
                         if (outcome.hasShortfall) anyShortfall = true
+                        val kind = outcome.item.detectedKind
+                        if (kind != "pdf_document" && kind != "image_document") {
+                            allSucceededAreDocuments = false
+                        }
+                        succeededSourceUris += entry.sourceUris
                     }
                     is UploadOutcome.QueuedForRetry -> {
                         queuedOffline++
                         lastRetryReason = outcome.reason
                     }
                     is UploadOutcome.FailedPermanent -> {
-                        permanentErrors += "${item.displayName}: ${outcome.reason}"
+                        permanentErrors += "${entry.item.displayName}: ${outcome.reason}"
                     }
                 }
             }
@@ -176,37 +262,95 @@ class ShareReceiveActivity : ComponentActivity() {
             }
 
             val pendingTotal = repository.listPending().size
-            val names = enqueued.map { it.displayName }
-
-            val nextState = when {
-                queuedOffline > 0 -> ShareSheetState.QueuedOffline(
-                    fileNames = names,
-                    pendingCount = pendingTotal,
-                    reason = lastRetryReason,
-                )
-                permanentErrors.isNotEmpty() && summaries.isEmpty() -> ShareSheetState.Failed(
-                    title = "取り込みに失敗しました",
-                    detail = permanentErrors.joinToString("\n"),
-                )
-                else -> ShareSheetState.Completed(
-                    fileNames = names,
-                    summaries = summaries,
-                    hasShortfall = anyShortfall,
-                )
+            val names = batch.entries.map { it.item.displayName }
+            val deletableUris = if (queuedOffline == 0 && succeededSourceUris.isNotEmpty()) {
+                MediaStoreUriResolver.resolveAllForImages(this, succeededSourceUris)
+            } else {
+                emptyList()
             }
+
+            val nextState = ShareOutcomeEvaluator.buildState(
+                fileNames = names,
+                summaries = summaries,
+                anyShortfall = anyShortfall,
+                isDocumentOnly = summaries.isNotEmpty() && allSucceededAreDocuments,
+                queuedOffline = queuedOffline,
+                pendingTotal = pendingTotal,
+                lastRetryReason = lastRetryReason,
+                permanentErrors = permanentErrors,
+                resolvedDeletablePhotoUris = deletableUris,
+            )
 
             runOnUiThread {
                 sheetState = nextState
+                if (
+                    !autoDeletePrompted &&
+                    ShareOutcomeEvaluator.shouldAutoPromptDelete(
+                        state = nextState,
+                        autoPromptSettingEnabled = config.autoPromptDeleteAfterImageUpload,
+                    )
+                ) {
+                    autoDeletePrompted = true
+                    val completed = nextState as ShareSheetState.Completed
+                    launchMediaStoreDeleteRequest(completed.deletablePhotoUris, allowPermissionRequest = true)
+                }
             }
+        }
+    }
+
+    private fun launchMediaStoreDeleteRequest(
+        uris: List<Uri>,
+        allowPermissionRequest: Boolean,
+    ) {
+        if (uris.isEmpty()) return
+        try {
+            val pendingIntent = MediaStore.createDeleteRequest(contentResolver, uris)
+            val request = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+            deleteRequestLauncher.launch(request)
+        } catch (_: SecurityException) {
+            handleDeletePermissionOrError(uris, allowPermissionRequest)
+        } catch (_: IllegalArgumentException) {
+            handleDeletePermissionOrError(uris, allowPermissionRequest)
+        } catch (t: Throwable) {
+            updateCompletedDeleteNotice("元の写真を削除できませんでした: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun handleDeletePermissionOrError(
+        uris: List<Uri>,
+        allowPermissionRequest: Boolean,
+    ) {
+        val hasFullAccess = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.READ_MEDIA_IMAGES,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (allowPermissionRequest && !hasFullAccess) {
+            pendingDeleteUris = uris
+            readMediaImagesPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                ),
+            )
+        } else {
+            updateCompletedDeleteNotice("元の写真が見つからないか、削除権限がないため削除できませんでした。")
+        }
+    }
+
+    private fun updateCompletedDeleteNotice(notice: String) {
+        val current = sheetState
+        if (current is ShareSheetState.Completed) {
+            sheetState = current.copy(deleteNotice = notice)
         }
     }
 }
 
 @Composable
-private fun ShareBottomSheetOverlay(
+internal fun ShareBottomSheetOverlay(
     state: ShareSheetState,
     onDismiss: () -> Unit,
     onOpenApp: () -> Unit,
+    onDeleteOriginalPhotos: (List<Uri>) -> Unit,
 ) {
     val palette = LocalButlerPalette.current
     val backdropInteraction = remember { MutableInteractionSource() }
@@ -270,6 +414,11 @@ private fun ShareBottomSheetOverlay(
                         ) {
                             val badgeBg = if (state.hasShortfall) palette.dangerSubtle else palette.okSubtle
                             val badgeFg = if (state.hasShortfall) palette.danger else palette.ok
+                            val badgeText = when {
+                                state.hasShortfall -> "入金不足あり"
+                                state.isDocumentOnly -> "取り込み完了"
+                                else -> "突合完了"
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
@@ -277,7 +426,7 @@ private fun ShareBottomSheetOverlay(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
                                 Text(
-                                    text = if (state.hasShortfall) "入金不足あり" else "突合完了",
+                                    text = badgeText,
                                     color = badgeFg,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -304,18 +453,54 @@ private fun ShareBottomSheetOverlay(
                             )
                         }
 
-                        Button(
-                            onClick = onDismiss,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
+                        state.deleteNotice?.let { notice ->
+                            Text(
+                                text = notice,
+                                color = palette.danger,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("元の画面へ戻る", fontWeight = FontWeight.Medium)
+                            if (state.deletablePhotoUris.isNotEmpty()) {
+                                val deleteLabel = if (state.deletablePhotoUris.size == 1) {
+                                    "元の写真を削除"
+                                } else {
+                                    "元の写真を削除（${state.deletablePhotoUris.size} 枚）"
+                                }
+                                OutlinedButton(
+                                    onClick = { onDeleteOriginalPhotos(state.deletablePhotoUris) },
+                                    border = BorderStroke(1.dp, palette.danger),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Text(
+                                        text = deleteLabel,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = onDismiss,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accent,
+                                    contentColor = palette.onAccent,
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text("元の画面へ戻る", fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
 

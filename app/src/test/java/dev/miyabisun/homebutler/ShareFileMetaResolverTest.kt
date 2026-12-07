@@ -57,4 +57,23 @@ class ShareFileMetaResolverTest {
         assertFalse(meta.displayName.contains(".."))
         assertEquals("bill.pdf", meta.displayName)
     }
+
+    @Test
+    fun resolvesSpecificImageMimeFromExtensionWhenIntentMimeIsWildcardImage() {
+        val jpg = ShareFileMetaResolver.resolve(
+            displayName = "page1.jpg",
+            uriLastSegment = null,
+            resolverMime = null,
+            intentMime = "image/*",
+        )
+        assertEquals("image/jpeg", jpg.mimeType)
+
+        val webp = ShareFileMetaResolver.resolve(
+            displayName = "page2.webp",
+            uriLastSegment = null,
+            resolverMime = null,
+            intentMime = "image/*",
+        )
+        assertEquals("image/webp", webp.mimeType)
+    }
 }

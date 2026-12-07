@@ -95,6 +95,7 @@ fun MainScreen(
     onClearCompleted: () -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onToggleAutoPromptDelete: (Boolean) -> Unit,
     onToggleNotificationForwarding: (Boolean) -> Unit,
     onSaveNotificationAllowlist: (List<String>) -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -172,6 +173,7 @@ fun MainScreen(
                 onSaveServerUrl = onSaveServerUrl,
                 onTestConnection = onTestConnection,
                 onSelectTheme = onSelectTheme,
+                onToggleAutoPromptDelete = onToggleAutoPromptDelete,
                 onToggleNotificationForwarding = onToggleNotificationForwarding,
                 onSaveNotificationAllowlist = onSaveNotificationAllowlist,
                 onOpenNotificationSettings = onOpenNotificationSettings,
@@ -372,7 +374,7 @@ private fun QueueTab(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "履歴はまだありません。Moneytree やファイラの共有メニューから CSV / XLSX / PDF を送ると自動で突合されます。",
+                        text = "履歴はまだありません。共有メニューやファイル選択から CSV / XLSX / PDF / 書類画像（JPEG / PNG / WebP）を送ると自動で取り込まれます。",
                         color = palette.muted,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
@@ -508,6 +510,7 @@ private fun SettingsTab(
     onSaveServerUrl: (String) -> Unit,
     onTestConnection: (String) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onToggleAutoPromptDelete: (Boolean) -> Unit,
     onToggleNotificationForwarding: (Boolean) -> Unit,
     onSaveNotificationAllowlist: (List<String>) -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -660,7 +663,53 @@ private fun SettingsTab(
             }
         }
 
-        // Card 3: Optional payment notification forwarding (default OFF)
+        // Card 3: Auto-prompt deleting original photos after image document upload
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = palette.surfaceRaised,
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "画像送信完了時に削除確認を自動で開く",
+                        color = palette.onSurface,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "書類画像の送信が完了した直後に、元の写真を削除する OS の確認画面を自動で開きます。オフライン待機中や送信失敗時は開きません。",
+                        color = palette.muted,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = state.config.autoPromptDeleteAfterImageUpload,
+                    onCheckedChange = onToggleAutoPromptDelete,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccent,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.muted,
+                        uncheckedTrackColor = palette.surface,
+                        uncheckedBorderColor = palette.muted,
+                    ),
+                )
+            }
+        }
+
+        // Card 4: Optional payment notification forwarding (default OFF)
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = palette.surfaceRaised,

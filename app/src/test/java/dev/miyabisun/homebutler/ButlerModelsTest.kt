@@ -92,4 +92,28 @@ class ButlerModelsTest {
         val summary = IngestSummaryFormatter.format(response)
         assertEquals("書類を取り込みました（東京ガス請求書）", summary)
     }
+
+    @Test
+    fun formatSummary_imageDocumentWithAndWithoutLabel() {
+        val withLabel = IngestApiResponse(
+            eventId = 45L,
+            detectedKind = "image_document",
+            status = "succeeded",
+            totalRows = null,
+            imported = null,
+            deduplicated = null,
+            reconciledTentative = null,
+            needsReview = null,
+            settledBills = null,
+            moneytreeSyncTodoClosed = false,
+            hasShortfall = null,
+            shortfallCount = null,
+            freeCashYen = null,
+            documentLabel = "水道局請求書",
+        )
+        assertEquals("書類を取り込みました（水道局請求書）", IngestSummaryFormatter.format(withLabel))
+
+        val withoutLabel = withLabel.copy(documentLabel = null)
+        assertEquals("書類を取り込みました", IngestSummaryFormatter.format(withoutLabel))
+    }
 }

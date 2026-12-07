@@ -18,11 +18,13 @@ class ButlerConfigStore(context: Context) {
         } else {
             allowlistRaw.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         }
+        val autoPromptDelete = prefs.getBoolean(KEY_AUTO_PROMPT_DELETE_IMAGES, false)
         return ButlerConfig(
             serverUrl = url,
             themeMode = theme,
             notificationForwardingEnabled = notifEnabled,
             notificationAllowlist = allowlist,
+            autoPromptDeleteAfterImageUpload = autoPromptDelete,
         )
     }
 
@@ -32,6 +34,7 @@ class ButlerConfigStore(context: Context) {
             putString(KEY_THEME_MODE, config.themeMode.wireValue)
             putBoolean(KEY_NOTIF_ENABLED, config.notificationForwardingEnabled)
             putString(KEY_NOTIF_ALLOWLIST, config.notificationAllowlist.joinToString("\n"))
+            putBoolean(KEY_AUTO_PROMPT_DELETE_IMAGES, config.autoPromptDeleteAfterImageUpload)
         }
     }
 
@@ -41,5 +44,6 @@ class ButlerConfigStore(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_NOTIF_ENABLED = "notification_forwarding_enabled"
         private const val KEY_NOTIF_ALLOWLIST = "notification_allowlist"
+        private const val KEY_AUTO_PROMPT_DELETE_IMAGES = "auto_prompt_delete_after_image_upload"
     }
 }

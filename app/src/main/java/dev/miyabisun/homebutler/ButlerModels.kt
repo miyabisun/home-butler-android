@@ -1,5 +1,7 @@
 package dev.miyabisun.homebutler
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URI
 import java.util.Locale
 
@@ -31,6 +33,7 @@ data class ButlerConfig(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val notificationForwardingEnabled: Boolean = false,
     val notificationAllowlist: List<String> = DEFAULT_NOTIFICATION_ALLOWLIST,
+    val autoPromptDeleteAfterImageUpload: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_SERVER_URL = "http://homeserver:5022"
@@ -41,6 +44,53 @@ data class ButlerConfig(
             "com.nttdocomo.android.dpayment",
             "jp.auone.wallet",
         )
+    }
+}
+
+data class QueueFilePart(
+    val displayName: String,
+    val mimeType: String,
+    val localPath: String,
+    val byteSize: Long,
+)
+
+object QueueFilePartCodec {
+    fun encode(parts: List<QueueFilePart>): String? {
+        if (parts.isEmpty()) return null
+        val arr = JSONArray()
+        for (part in parts) {
+            arr.put(
+                JSONObject().apply {
+                    put("display_name", part.displayName)
+                    put("mime_type", part.mimeType)
+                    put("local_path", part.localPath)
+                    put("byte_size", part.byteSize)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String?): List<QueueFilePart> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val localPath = obj.optString("local_path", "")
+                    if (localPath.isBlank()) continue
+                    add(
+                        QueueFilePart(
+                            displayName = obj.optString("display_name", "file"),
+                            mimeType = obj.optString("mime_type", "application/octet-stream"),
+                            localPath = localPath,
+                            byteSize = obj.optLong("byte_size", 0L),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }
 
@@ -58,7 +108,21 @@ data class IngestQueueItem(
     val hasShortfall: Boolean,
     val createdAtMs: Long,
     val updatedAtMs: Long,
-)
+    val parts: List<QueueFilePart> = emptyList(),
+) {
+    fun effectiveParts(): List<QueueFilePart> {
+        if (parts.isNotEmpty()) return parts
+        if (localPath.isBlank()) return emptyList()
+        return listOf(
+            QueueFilePart(
+                displayName = displayName,
+                mimeType = mimeType,
+                localPath = localPath,
+                byteSize = byteSize,
+            ),
+        )
+    }
+}
 
 data class IngestApiResponse(
     val eventId: Long,
@@ -96,7 +160,11 @@ fun normalizeServerUrl(raw: String): String? {
 
 object IngestSummaryFormatter {
     fun format(response: IngestApiResponse): String {
-        if (response.detectedKind == "pdf_document" || response.documentLabel != null) {
+        if (
+            response.detectedKind == "pdf_document" ||
+            response.detectedKind == "image_document" ||
+            response.documentLabel != null
+        ) {
             val label = response.documentLabel?.takeIf { it.isNotBlank() }
             return if (label != null) {
                 "書類を取り込みました（$label）"

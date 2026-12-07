@@ -18,6 +18,12 @@ sealed interface ApiResult<out T> {
     data class PermanentError(val message: String) : ApiResult<Nothing>
 }
 
+data class UploadPart(
+    val file: File,
+    val displayName: String,
+    val mimeType: String,
+)
+
 class HomeButlerApiClient(
     private val httpClient: OkHttpClient = defaultClient(),
 ) {
@@ -44,24 +50,47 @@ class HomeButlerApiClient(
         displayName: String,
         mimeType: String,
         source: String = "android_share",
+    ): ApiResult<IngestApiResponse> = uploadFiles(
+        serverUrl = serverUrl,
+        parts = listOf(UploadPart(file = file, displayName = displayName, mimeType = mimeType)),
+        explicitFilename = displayName,
+        source = source,
+    )
+
+    fun uploadFiles(
+        serverUrl: String,
+        parts: List<UploadPart>,
+        explicitFilename: String = parts.firstOrNull()?.displayName.orEmpty(),
+        source: String = "android_share",
     ): ApiResult<IngestApiResponse> {
         val base = normalizeServerUrl(serverUrl)
             ?: return ApiResult.PermanentError("サーバー URL の形式が不正です")
-        if (!file.exists() || !file.isFile) {
+        if (parts.isEmpty()) {
             return ApiResult.PermanentError("送信対象ファイルが見つかりません")
         }
+        if (parts.size > IngestBatchPlanner.MAX_DOCUMENT_IMAGE_PAGES) {
+            return ApiResult.PermanentError(
+                "一度に送信できるファイル数は ${IngestBatchPlanner.MAX_DOCUMENT_IMAGE_PAGES} 件までです",
+            )
+        }
+        for (part in parts) {
+            if (!part.file.exists() || !part.file.isFile) {
+                return ApiResult.PermanentError("送信対象ファイルが見つかりません")
+            }
+        }
 
-        val mediaType = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("file", displayName, file.asRequestBody(mediaType))
-            .addFormDataPart("filename", displayName)
-            .addFormDataPart("source", source)
-            .build()
+        val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
+        for (part in parts) {
+            val mediaType = part.mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+            multipart.addFormDataPart("file", part.displayName, part.file.asRequestBody(mediaType))
+        }
+        val filename = explicitFilename.ifBlank { parts.first().displayName }
+        multipart.addFormDataPart("filename", filename)
+        multipart.addFormDataPart("source", source)
 
         val request = Request.Builder()
             .url("$base/api/ingest/file")
-            .post(body)
+            .post(multipart.build())
             .build()
 
         return execute(request) { responseBody ->
@@ -168,8 +197,8 @@ class HomeButlerApiClient(
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .writeTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 }

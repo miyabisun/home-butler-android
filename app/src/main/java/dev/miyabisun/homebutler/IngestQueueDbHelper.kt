@@ -27,7 +27,8 @@ class IngestQueueDbHelper(
                 detected_kind TEXT,
                 has_shortfall INTEGER NOT NULL DEFAULT 0,
                 created_at_ms INTEGER NOT NULL,
-                updated_at_ms INTEGER NOT NULL
+                updated_at_ms INTEGER NOT NULL,
+                parts_json TEXT
             )
             """.trimIndent(),
         )
@@ -35,7 +36,9 @@ class IngestQueueDbHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial schema version 1.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE_QUEUE ADD COLUMN parts_json TEXT")
+        }
     }
 
     fun insertPending(
@@ -43,6 +46,7 @@ class IngestQueueDbHelper(
         mimeType: String,
         localPath: String,
         byteSize: Long,
+        parts: List<QueueFilePart> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
     ): Long {
         val values = ContentValues().apply {
@@ -55,6 +59,7 @@ class IngestQueueDbHelper(
             put("has_shortfall", 0)
             put("created_at_ms", nowMs)
             put("updated_at_ms", nowMs)
+            put("parts_json", QueueFilePartCodec.encode(parts))
         }
         return writableDatabase.insertOrThrow(TABLE_QUEUE, null, values)
     }
@@ -128,6 +133,7 @@ class IngestQueueDbHelper(
         val values = ContentValues().apply {
             put("status", QueueStatus.SUCCEEDED.wireValue)
             put("local_path", "")
+            put("parts_json", null as String?)
             put("last_error", null as String?)
             put("summary", summary)
             put("detected_kind", detectedKind)
@@ -161,6 +167,7 @@ class IngestQueueDbHelper(
         val values = ContentValues().apply {
             put("status", QueueStatus.FAILED_PERMANENT.wireValue)
             put("local_path", "")
+            put("parts_json", null as String?)
             put("attempt_count", currentAttempts + 1)
             put("last_error", errorMessage)
             put("updated_at_ms", nowMs)
@@ -194,6 +201,7 @@ class IngestQueueDbHelper(
         hasShortfall = cursor.getInt(cursor.getColumnIndexOrThrow("has_shortfall")) != 0,
         createdAtMs = cursor.getLong(cursor.getColumnIndexOrThrow("created_at_ms")),
         updatedAtMs = cursor.getLong(cursor.getColumnIndexOrThrow("updated_at_ms")),
+        parts = QueueFilePartCodec.decode(cursor.getStringOrNull("parts_json")),
     )
 
     private fun Cursor.getStringOrNull(column: String): String? {
@@ -203,7 +211,7 @@ class IngestQueueDbHelper(
 
     companion object {
         const val DEFAULT_DB_NAME = "home_butler_queue.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_QUEUE = "ingest_queue"
     }
 }

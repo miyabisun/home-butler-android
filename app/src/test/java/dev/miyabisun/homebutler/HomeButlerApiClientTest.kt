@@ -149,4 +149,67 @@ class HomeButlerApiClientTest {
         assertTrue(body.contains("\"package_name\":\"jp.ne.paypay.android.app\""))
         assertTrue(body.contains("\"title\":\"お支払い完了\""))
     }
+
+    @Test
+    fun uploadFiles_sendsMultipleFilePartsInOrderAndParsesImageDocument() {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "event_id": 88,
+                  "detected_kind": "image_document",
+                  "status": "succeeded",
+                  "document": {
+                    "issuer": "東京電力",
+                    "display_name": "電気料金請求書"
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val p1 = File.createTempFile("page1_", ".jpg")
+        val p2 = File.createTempFile("page2_", ".png")
+        try {
+            p1.writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
+            p2.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+
+            val res = client.uploadFiles(
+                serverUrl = server.url("/").toString().trimEnd('/'),
+                parts = listOf(
+                    UploadPart(p1, "invoice_p1.jpg", "image/jpeg"),
+                    UploadPart(p2, "invoice_p2.png", "image/png"),
+                ),
+                explicitFilename = "invoice_p1.jpg",
+            )
+            assertTrue("Expected success, got $res", res is ApiResult.Success)
+            val data = (res as ApiResult.Success).data
+            assertEquals(88L, data.eventId)
+            assertEquals("image_document", data.detectedKind)
+            assertEquals("東京電力", data.documentLabel)
+
+            val req = server.takeRequest()
+            assertEquals("/api/ingest/file", req.path)
+            assertEquals("POST", req.method)
+            val body = req.body.readUtf8()
+            val idx1 = body.indexOf("name=\"file\"; filename=\"invoice_p1.jpg\"")
+            val idx2 = body.indexOf("name=\"file\"; filename=\"invoice_p2.png\"")
+            assertTrue("Expected first file part", idx1 >= 0)
+            assertTrue("Expected second file part after first", idx2 > idx1)
+            assertTrue(body.contains("name=\"filename\""))
+            assertTrue(body.contains("name=\"source\""))
+        } finally {
+            p1.delete()
+            p2.delete()
+        }
+    }
+
+    @Test
+    fun defaultClient_readTimeoutIsAtLeast90Seconds() {
+        val defaultClient = HomeButlerApiClient.defaultClient()
+        assertTrue(
+            "Expected readTimeout >= 90s, got ${defaultClient.readTimeoutMillis}ms",
+            defaultClient.readTimeoutMillis >= 90_000,
+        )
+    }
 }

@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
                     onClearCompleted = ::clearCompleted,
                     onSaveServerUrl = ::saveServerUrl,
                     onSelectTheme = ::selectTheme,
+                    onToggleAutoPromptDelete = ::toggleAutoPromptDeleteAfterImageUpload,
                     onToggleNotificationForwarding = ::toggleNotificationForwarding,
                     onSaveNotificationAllowlist = ::saveNotificationAllowlist,
                     onOpenNotificationSettings = {
@@ -113,17 +114,20 @@ class MainActivity : ComponentActivity() {
         uiState = uiState.copy(isSyncing = true, syncNotice = "ファイルを取り込んで送信しています…")
         ioExecutor.execute {
             val serverUrl = configStore.load().serverUrl
-            var enqueuedCount = 0
-            var failedRead = 0
-            for (uri in uris) {
-                runCatching {
-                    repository.enqueueFromUri(uri, contentResolver.getType(uri))
-                }.onSuccess {
-                    enqueuedCount++
-                }.onFailure {
-                    failedRead++
+            val batch = repository.enqueueBatch(uris, null)
+            if (batch.rejectionError != null) {
+                val items = repository.listAll()
+                runOnUiThread {
+                    uiState = uiState.copy(
+                        items = items,
+                        isSyncing = false,
+                        syncNotice = batch.rejectionError,
+                    )
                 }
+                return@execute
             }
+            val enqueuedCount = batch.entries.size
+            val failedRead = batch.readErrors.size
             val drain = repository.drainPending(serverUrl)
             if (drain.retryPending > 0) {
                 IngestUploadScheduler.enqueue(this)
@@ -144,7 +148,7 @@ class MainActivity : ComponentActivity() {
                     append("$failedRead 件の読み込みに失敗")
                 }
                 if (isEmpty() && enqueuedCount == 0) {
-                    append("ファイルを読み込めませんでした")
+                    append(batch.readErrors.firstOrNull() ?: "ファイルを読み込めませんでした")
                 }
             }
             runOnUiThread {
@@ -248,6 +252,12 @@ class MainActivity : ComponentActivity() {
 
     private fun selectTheme(mode: ThemeMode) {
         val updated = uiState.config.copy(themeMode = mode)
+        configStore.save(updated)
+        uiState = uiState.copy(config = updated)
+    }
+
+    private fun toggleAutoPromptDeleteAfterImageUpload(enabled: Boolean) {
+        val updated = uiState.config.copy(autoPromptDeleteAfterImageUpload = enabled)
         configStore.save(updated)
         uiState = uiState.copy(config = updated)
     }

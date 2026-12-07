@@ -51,11 +51,12 @@ object ShareFileMetaResolver {
 
         val resolvedMime = when {
             ext.isNotEmpty() && extensionToMime.containsKey(ext) &&
-                (rawMime == null || rawMime == OCTET_STREAM || rawMime == "*/*" || rawMime == "text/plain") -> {
+                (rawMime == null || rawMime == OCTET_STREAM || rawMime.endsWith("/*") || rawMime == "text/plain") -> {
                 extensionToMime.getValue(ext)
             }
-            rawMime != null && rawMime != "*/*" -> rawMime
+            rawMime != null && !rawMime.endsWith("/*") -> rawMime
             ext.isNotEmpty() && extensionToMime.containsKey(ext) -> extensionToMime.getValue(ext)
+            rawMime != null -> rawMime
             else -> OCTET_STREAM
         }
 
@@ -87,8 +88,8 @@ object ShareFileMetaResolver {
         val normalizedResolver = resolverMime?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         val normalizedIntent = intentMime?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
         return when {
-            normalizedResolver != null && normalizedResolver != OCTET_STREAM && normalizedResolver != "*/*" -> normalizedResolver
-            normalizedIntent != null && normalizedIntent != OCTET_STREAM && normalizedIntent != "*/*" -> normalizedIntent
+            normalizedResolver != null && normalizedResolver != OCTET_STREAM && !normalizedResolver.endsWith("/*") -> normalizedResolver
+            normalizedIntent != null && normalizedIntent != OCTET_STREAM && !normalizedIntent.endsWith("/*") -> normalizedIntent
             normalizedResolver != null -> normalizedResolver
             else -> normalizedIntent
         }

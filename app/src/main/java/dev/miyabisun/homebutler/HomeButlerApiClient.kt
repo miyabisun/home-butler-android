@@ -128,6 +128,23 @@ class HomeButlerApiClient(
         }
     }
 
+    fun fetchBriefing(
+        serverUrl: String,
+        sinceSeq: Long = 0L,
+    ): ApiResult<BriefingSnapshot> {
+        val base = normalizeServerUrl(serverUrl)
+            ?: return ApiResult.PermanentError("サーバー URL の形式が不正です")
+        val safeSince = sinceSeq.coerceAtLeast(0L)
+        val request = Request.Builder()
+            .url("$base/api/briefing?since_seq=$safeSince")
+            .get()
+            .build()
+        return execute(request) { responseBody ->
+            BriefingJsonParser.parseBriefing(responseBody)?.let { ApiResult.Success(it) }
+                ?: ApiResult.TransientError("ブリーフィングの解析に失敗しました")
+        }
+    }
+
     private fun <T> execute(
         request: Request,
         onSuccess: (String) -> ApiResult<T>,

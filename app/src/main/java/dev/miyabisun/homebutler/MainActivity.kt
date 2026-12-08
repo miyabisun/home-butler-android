@@ -1,5 +1,6 @@
 package dev.miyabisun.homebutler
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -11,9 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import dev.miyabisun.homebutler.ui.BriefingUiState
 import dev.miyabisun.homebutler.ui.ConnectionCheckState
 import dev.miyabisun.homebutler.ui.HomeButlerTheme
 import dev.miyabisun.homebutler.ui.MainScreen
+import dev.miyabisun.homebutler.ui.MainTab
 import dev.miyabisun.homebutler.ui.MainUiState
 import java.util.concurrent.Executors
 
@@ -30,6 +34,12 @@ class MainActivity : ComponentActivity() {
         ),
     )
 
+    private val streamUpdateListener: () -> Unit = {
+        runOnUiThread {
+            refreshBriefing(triggerNotifications = false)
+        }
+    }
+
     private val openDocumentsLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris: List<Uri> ->
@@ -38,17 +48,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val postNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        val granted = AndroidButlerNotifier.hasPostNotificationPermission(this)
+        uiState = uiState.copy(postNotificationsGranted = granted)
+        if (granted && uiState.config.briefingNotificationsEnabled) {
+            BriefingStreamManager.onConfigChanged(this)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         configStore = ButlerConfigStore(this)
         repository = IngestQueueRepository(this)
+        handleLaunchIntent(intent)
         refreshState()
+        refreshBriefing(triggerNotifications = true)
+        BriefingStreamManager.addUpdateListener(streamUpdateListener)
 
         setContent {
             HomeButlerTheme(themeMode = uiState.config.themeMode) {
                 MainScreen(
                     state = uiState,
+                    onSelectTab = ::selectTab,
+                    onRefreshBriefing = { refreshBriefing(triggerNotifications = true) },
+                    onOpenExternalUrl = ::openExternalUrl,
+                    onDismissNotificationBanner = {
+                        uiState = uiState.copy(
+                            briefing = uiState.briefing.copy(
+                                highlightedUrl = null,
+                                highlightedTitle = null,
+                            ),
+                        )
+                    },
                     onPickFiles = {
                         openDocumentsLauncher.launch(
                             arrayOf(
@@ -70,6 +104,9 @@ class MainActivity : ComponentActivity() {
                     onClearCompleted = ::clearCompleted,
                     onSaveServerUrl = ::saveServerUrl,
                     onSelectTheme = ::selectTheme,
+                    onToggleBriefingNotifications = ::toggleBriefingNotifications,
+                    onRequestPostNotifications = ::requestPostNotificationPermission,
+                    onOpenAppNotificationSettings = ::openAppNotificationSettings,
                     onToggleAutoPromptDelete = ::toggleAutoPromptDeleteAfterImageUpload,
                     onToggleNotificationForwarding = ::toggleNotificationForwarding,
                     onSaveNotificationAllowlist = ::saveNotificationAllowlist,
@@ -84,19 +121,53 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+        refreshBriefing(triggerNotifications = false)
+    }
+
     override fun onResume() {
         super.onResume()
         refreshState()
     }
 
     override fun onDestroy() {
+        BriefingStreamManager.removeUpdateListener(streamUpdateListener)
         ioExecutor.shutdown()
         super.onDestroy()
     }
 
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent == null) return
+        val tabExtra = intent.getStringExtra(AndroidButlerNotifier.EXTRA_OPEN_TAB)
+        val notifUrl = intent.getStringExtra(AndroidButlerNotifier.EXTRA_NOTIFICATION_URL)
+            ?.takeIf { it.isNotBlank() }
+        val notifTitle = intent.getStringExtra(AndroidButlerNotifier.EXTRA_NOTIFICATION_TITLE)
+            ?.takeIf { it.isNotBlank() }
+        if (tabExtra == AndroidButlerNotifier.TAB_BRIEFING) {
+            uiState = uiState.copy(
+                selectedTab = MainTab.BRIEFING,
+                briefing = uiState.briefing.copy(
+                    highlightedUrl = notifUrl,
+                    highlightedTitle = notifTitle,
+                ),
+            )
+        }
+    }
+
+    private fun selectTab(tab: MainTab) {
+        uiState = uiState.copy(selectedTab = tab)
+        if (tab == MainTab.BRIEFING && uiState.briefing.snapshot == null && !uiState.briefing.loading) {
+            refreshBriefing(triggerNotifications = false)
+        }
+    }
+
     private fun refreshState(syncNotice: String? = uiState.syncNotice) {
         val config = configStore.load()
-        val granted = PaymentNotificationListenerService.isNotificationAccessGranted(this)
+        val listenerGranted = PaymentNotificationListenerService.isNotificationAccessGranted(this)
+        val postNotifGranted = AndroidButlerNotifier.hasPostNotificationPermission(this)
         ioExecutor.execute {
             val items = repository.listAll()
             runOnUiThread {
@@ -104,9 +175,84 @@ class MainActivity : ComponentActivity() {
                     config = config,
                     items = items,
                     syncNotice = syncNotice,
-                    notificationAccessGranted = granted,
+                    notificationAccessGranted = listenerGranted,
+                    postNotificationsGranted = postNotifGranted,
                 )
             }
+        }
+    }
+
+    private fun refreshBriefing(triggerNotifications: Boolean) {
+        uiState = uiState.copy(
+            briefing = uiState.briefing.copy(loading = true, errorMessage = null),
+        )
+        ioExecutor.execute {
+            val res = BriefingSyncCoordinator.syncBriefingCatchUp(
+                context = this,
+                apiClient = apiClient,
+                notifyEnabledOverride = if (triggerNotifications) null else false,
+            )
+            runOnUiThread {
+                uiState = when (res) {
+                    is ApiResult.Success -> uiState.copy(
+                        briefing = uiState.briefing.copy(
+                            loading = false,
+                            snapshot = res.data.snapshot,
+                            errorMessage = null,
+                        ),
+                    )
+                    is ApiResult.TransientError -> uiState.copy(
+                        briefing = uiState.briefing.copy(
+                            loading = false,
+                            errorMessage = res.message,
+                        ),
+                    )
+                    is ApiResult.PermanentError -> uiState.copy(
+                        briefing = uiState.briefing.copy(
+                            loading = false,
+                            errorMessage = res.message,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openExternalUrl(rawUrl: String) {
+        val normalized = normalizeServerUrl(rawUrl) ?: return
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, normalized.toUri()))
+        }
+    }
+
+    private fun toggleBriefingNotifications(enabled: Boolean) {
+        val updated = uiState.config.copy(briefingNotificationsEnabled = enabled)
+        configStore.save(updated)
+        val postGranted = AndroidButlerNotifier.hasPostNotificationPermission(this)
+        uiState = uiState.copy(
+            config = updated,
+            postNotificationsGranted = postGranted,
+        )
+        BriefingStreamManager.onConfigChanged(this)
+        if (enabled && !postGranted) {
+            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun requestPostNotificationPermission() {
+        if (AndroidButlerNotifier.hasPostNotificationPermission(this)) {
+            openAppNotificationSettings()
+            return
+        }
+        postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openAppNotificationSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
         }
     }
 
@@ -248,6 +394,8 @@ class MainActivity : ComponentActivity() {
                 message = "接続先を保存しました（$normalized）",
             ),
         )
+        BriefingStreamManager.onConfigChanged(this)
+        refreshBriefing(triggerNotifications = false)
     }
 
     private fun selectTheme(mode: ThemeMode) {

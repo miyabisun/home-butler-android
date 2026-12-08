@@ -34,6 +34,7 @@ data class ButlerConfig(
     val notificationForwardingEnabled: Boolean = false,
     val notificationAllowlist: List<String> = DEFAULT_NOTIFICATION_ALLOWLIST,
     val autoPromptDeleteAfterImageUpload: Boolean = false,
+    val briefingNotificationsEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_SERVER_URL = "http://homeserver:5022"

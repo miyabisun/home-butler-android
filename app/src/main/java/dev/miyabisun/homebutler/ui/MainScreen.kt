@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +48,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -63,7 +71,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.miyabisun.homebutler.AppUpdaterLogic
-import dev.miyabisun.homebutler.BriefingSnapshot
 import dev.miyabisun.homebutler.BriefingTodoItem
 import dev.miyabisun.homebutler.BuildConfig
 import dev.miyabisun.homebutler.ButlerConfig
@@ -86,14 +93,6 @@ data class ConnectionCheckState(
     val message: String? = null,
 )
 
-data class BriefingUiState(
-    val loading: Boolean = false,
-    val snapshot: BriefingSnapshot? = null,
-    val errorMessage: String? = null,
-    val highlightedUrl: String? = null,
-    val highlightedTitle: String? = null,
-)
-
 data class MainUiState(
     val config: ButlerConfig,
     val items: List<IngestQueueItem>,
@@ -110,7 +109,10 @@ data class MainUiState(
 fun MainScreen(
     state: MainUiState,
     onSelectTab: (MainTab) -> Unit,
-    onRefreshBriefing: () -> Unit,
+    onPullToRefreshBriefing: () -> Unit,
+    onRetryBriefing: () -> Unit,
+    onCompleteTodo: (String) -> Unit,
+    onDismissCompletedBanner: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onDismissNotificationBanner: () -> Unit,
     onPickFiles: () -> Unit,
@@ -142,7 +144,7 @@ fun MainScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .background(palette.washBase)
+                .background(palette.surfaceSubtle)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -150,7 +152,7 @@ fun MainScreen(
             Text(
                 text = "Home Butler",
                 color = palette.onSurface,
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -163,7 +165,7 @@ fun MainScreen(
                 maxLines = 1,
             )
         }
-        HorizontalDivider(thickness = 1.dp, color = palette.border)
+        HorizontalDivider(thickness = 1.dp, color = palette.borderSubtle)
 
         Box(
             modifier = Modifier
@@ -173,7 +175,10 @@ fun MainScreen(
             when (state.selectedTab) {
                 MainTab.BRIEFING -> BriefingTab(
                     state = state.briefing,
-                    onRefresh = onRefreshBriefing,
+                    onPullToRefresh = onPullToRefreshBriefing,
+                    onRetry = onRetryBriefing,
+                    onCompleteTodo = onCompleteTodo,
+                    onDismissCompletedBanner = onDismissCompletedBanner,
                     onOpenExternalUrl = onOpenExternalUrl,
                     onDismissBanner = onDismissNotificationBanner,
                 )
@@ -202,14 +207,14 @@ fun MainScreen(
             }
         }
 
-        HorizontalDivider(thickness = 1.dp, color = palette.border)
+        HorizontalDivider(thickness = 1.dp, color = palette.borderSubtle)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .background(palette.washBase)
+                .background(palette.surfaceSubtle)
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainTab.entries.forEach { tab ->
@@ -218,8 +223,8 @@ fun MainScreen(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) palette.accentSubtle else palette.washBase)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) palette.primary else palette.surfaceSubtle)
                         .semantics { selected = active }
                         .clickable(role = Role.Tab) { onSelectTab(tab) }
                         .padding(horizontal = 6.dp, vertical = 6.dp),
@@ -229,13 +234,13 @@ fun MainScreen(
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = null,
-                        tint = if (active) palette.accent else palette.muted,
+                        tint = if (active) palette.onPrimary else palette.muted,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = tab.label,
-                        color = if (active) palette.accent else palette.muted,
+                        color = if (active) palette.onPrimary else palette.muted,
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
@@ -247,10 +252,14 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BriefingTab(
     state: BriefingUiState,
-    onRefresh: () -> Unit,
+    onPullToRefresh: () -> Unit,
+    onRetry: () -> Unit,
+    onCompleteTodo: (String) -> Unit,
+    onDismissCompletedBanner: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onDismissBanner: () -> Unit,
 ) {
@@ -259,221 +268,306 @@ private fun BriefingTab(
     val dueThisWeek = snapshot?.dueThisWeek.orEmpty()
     val dueIds = dueThisWeek.map { it.id }.toSet()
     val remainingOpenTodos = snapshot?.openTodos.orEmpty().filterNot { it.id in dueIds }
+    val pullToRefreshState = rememberPullToRefreshState()
 
-    LazyColumn(
+    // Ensure fast refreshes never leave the Material3 pull indicator stuck above the list.
+    LaunchedEffect(state.refreshing, pullToRefreshState.isAnimating) {
+        if (!state.refreshing && !pullToRefreshState.isAnimating && pullToRefreshState.distanceFraction > 0f) {
+            pullToRefreshState.animateToHidden()
+        }
+    }
+
+    PullToRefreshBox(
+        isRefreshing = state.refreshing,
+        onRefresh = onPullToRefresh,
+        state = pullToRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = state.refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = palette.surfaceRaised,
+                color = palette.primary,
+            )
+        },
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        state.highlightedUrl?.let { url ->
-            item(key = "notif_target_banner") {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            state.highlightedUrl?.let { url ->
+                item(key = "notif_target_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.primarySubtle,
+                        border = BorderStroke(1.dp, palette.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = state.highlightedTitle ?: "通知の対象リンク",
+                                        color = palette.onSurface,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = url,
+                                        color = palette.muted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismissBanner,
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "閉じる",
+                                        tint = palette.muted,
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenExternalUrl(url) },
+                                border = BorderStroke(1.dp, palette.borderControl),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.surfaceRaised,
+                                    contentColor = palette.onSurface,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("関連リンクを開く", fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "briefing_summary") {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.accentSubtle,
-                    border = BorderStroke(1.dp, palette.accent),
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.surfaceRaised,
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = state.highlightedTitle ?: "通知の対象リンク",
-                                    color = palette.onSurface,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = url,
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismissBanner,
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "閉じる",
-                                    tint = palette.muted,
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { onOpenExternalUrl(url) },
-                            border = BorderStroke(1.dp, palette.accent),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accent),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("関連リンクを開く", fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "briefing_summary") {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.surfaceRaised,
-                border = BorderStroke(1.dp, palette.border),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val titleText = when {
-                                snapshot != null -> "今日のやること（${snapshot.count} 件）"
-                                state.loading -> "今日のやることを取得しています…"
-                                else -> "今日のやること"
-                            }
-                            Text(
-                                text = titleText,
-                                color = palette.onSurface,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                            val subText = if (snapshot != null) {
-                                buildString {
-                                    if (snapshot.date.isNotBlank()) {
-                                        append(snapshot.date)
-                                        append(" ・ ")
-                                    }
-                                    append("今週期限 ${snapshot.dueThisWeek.size} 件")
+                                val titleText = when {
+                                    snapshot != null -> "今日のやること（${snapshot.count} 件）"
+                                    state.loading -> "今日のやることを取得しています…"
+                                    else -> "今日のやること"
                                 }
-                            } else {
-                                "期限 1 週間前の先回り提案と未完了 ToDo"
+                                Text(
+                                    text = titleText,
+                                    color = palette.onSurface,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                val subText = if (snapshot != null) {
+                                    buildString {
+                                        if (snapshot.date.isNotBlank()) {
+                                            append(snapshot.date)
+                                            append(" ・ ")
+                                        }
+                                        append("今週期限 ${snapshot.dueThisWeek.size} 件")
+                                    }
+                                } else {
+                                    "期限 1 週間前の先回り提案と未完了 ToDo"
+                                }
+                                Text(
+                                    text = subText,
+                                    color = palette.muted,
+                                    fontSize = 13.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
                             }
-                            Text(
-                                text = subText,
-                                color = palette.muted,
-                                fontSize = 13.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
+                            if (state.loading && !state.refreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.primary,
+                                )
+                            }
                         }
-                        if (state.loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = palette.accent,
-                            )
+
+                        state.completedBannerMessage?.let { completedMessage ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = palette.successSubtle,
+                                border = BorderStroke(1.dp, palette.success),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = null,
+                                        tint = palette.success,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = completedMessage,
+                                        color = palette.success,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(
+                                        onClick = onDismissCompletedBanner,
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "完了通知を閉じる",
+                                            tint = palette.success,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
 
-                    state.errorMessage?.let { err ->
-                        Text(
-                            text = "取得できませんでした: $err",
-                            color = palette.danger,
-                            fontSize = 13.sp,
-                        )
-                    }
+                        state.errorMessage?.let { err ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.dangerSubtle)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "取得できませんでした: $err",
+                                    color = palette.danger,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                )
+                            }
 
-                    Button(
-                        onClick = onRefresh,
-                        enabled = !state.loading,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Text(
-                            text = if (state.errorMessage != null) "再試行" else "最新に更新",
-                            fontWeight = FontWeight.Medium,
-                        )
+                            Button(
+                                onClick = onRetry,
+                                enabled = !state.loading,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = "再試行",
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        if (dueThisWeek.isNotEmpty()) {
-            item(key = "due_week_header") {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "今週やったほうがよくないですか？（${dueThisWeek.size} 件）",
-                    color = palette.accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-            items(dueThisWeek, key = { "due_${it.id}" }) { todo ->
-                BriefingTodoCard(
-                    todo = todo,
-                    highlightDue = true,
-                    onOpenExternalUrl = onOpenExternalUrl,
-                )
-            }
-        }
-
-        if (remainingOpenTodos.isNotEmpty()) {
-            item(key = "open_todos_header") {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "その他の未完了 ToDo（${remainingOpenTodos.size} 件）",
-                    color = palette.muted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-            items(remainingOpenTodos, key = { "open_${it.id}" }) { todo ->
-                BriefingTodoCard(
-                    todo = todo,
-                    highlightDue = false,
-                    onOpenExternalUrl = onOpenExternalUrl,
-                )
-            }
-        }
-
-        if (snapshot != null && snapshot.openTodos.isEmpty() && snapshot.dueThisWeek.isEmpty()) {
-            item(key = "empty_briefing") {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.surfaceRaised,
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            if (dueThisWeek.isNotEmpty()) {
+                item(key = "due_week_header") {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "未完了のやることはありません。期限 1 週間以内に入った予定や朝のブリーフィングが届くとここに表示されます。",
-                        color = palette.muted,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        modifier = Modifier.padding(16.dp),
+                        text = "今週やったほうがよくないですか？（${dueThisWeek.size} 件）",
+                        color = palette.warning,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
+                }
+                items(dueThisWeek, key = { "due_${it.id}" }) { todo ->
+                    BriefingTodoCard(
+                        todo = todo,
+                        highlightDue = true,
+                        isCompleting = todo.id in state.completingTodoIds,
+                        errorMessage = state.todoErrors[todo.id],
+                        onComplete = { onCompleteTodo(todo.id) },
+                        onOpenExternalUrl = onOpenExternalUrl,
+                    )
+                }
+            }
+
+            if (remainingOpenTodos.isNotEmpty()) {
+                item(key = "open_todos_header") {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "その他の未完了 ToDo（${remainingOpenTodos.size} 件）",
+                        color = palette.muted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+                items(remainingOpenTodos, key = { "open_${it.id}" }) { todo ->
+                    BriefingTodoCard(
+                        todo = todo,
+                        highlightDue = false,
+                        isCompleting = todo.id in state.completingTodoIds,
+                        errorMessage = state.todoErrors[todo.id],
+                        onComplete = { onCompleteTodo(todo.id) },
+                        onOpenExternalUrl = onOpenExternalUrl,
+                    )
+                }
+            }
+
+            if (snapshot != null && snapshot.openTodos.isEmpty() && snapshot.dueThisWeek.isEmpty()) {
+                item(key = "empty_briefing") {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.surfaceRaised,
+                        border = BorderStroke(1.dp, palette.borderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "未完了のやることはありません。期限 1 週間以内に入った予定や朝のブリーフィングが届くとここに表示されます。",
+                            color = palette.muted,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
                 }
             }
         }
@@ -484,13 +578,16 @@ private fun BriefingTab(
 private fun BriefingTodoCard(
     todo: BriefingTodoItem,
     highlightDue: Boolean,
+    isCompleting: Boolean,
+    errorMessage: String?,
+    onComplete: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
 ) {
     val palette = LocalButlerPalette.current
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         color = palette.surfaceRaised,
-        border = BorderStroke(1.dp, if (highlightDue) palette.accent else palette.border),
+        border = BorderStroke(1.dp, if (highlightDue) palette.warning else palette.borderSubtle),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -502,13 +599,13 @@ private fun BriefingTodoCard(
             todo.due?.takeIf { it.isNotBlank() }?.let { due ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (highlightDue) palette.accentSubtle else palette.washBase)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .clip(RoundedCornerShape(9999.dp))
+                        .background(if (highlightDue) palette.warningSubtle else palette.surfaceSubtle)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "期限 $due",
-                        color = if (highlightDue) palette.accent else palette.muted,
+                        color = if (highlightDue) palette.warning else palette.muted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         style = TextStyle(fontFeatureSettings = "tnum"),
@@ -533,16 +630,37 @@ private fun BriefingTodoCard(
                 )
             }
 
-            todo.url?.takeIf { it.isNotBlank() }?.let { url ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+            errorMessage?.let { err ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.dangerSubtle)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                 ) {
+                    Text(
+                        text = "完了できませんでした: $err",
+                        color = palette.danger,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                todo.url?.takeIf { it.isNotBlank() }?.let { url ->
                     OutlinedButton(
                         onClick = { onOpenExternalUrl(url) },
-                        border = BorderStroke(1.dp, palette.border),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.borderControl),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = palette.surfaceRaised,
+                            contentColor = palette.onSurface,
+                        ),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Icon(
@@ -551,7 +669,51 @@ private fun BriefingTodoCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("開く", fontSize = 13.sp)
+                        Text("開く", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onComplete,
+                    enabled = !isCompleting,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCompleting) palette.borderSubtle else palette.borderControl,
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = palette.surfaceRaised,
+                        contentColor = palette.onSurface,
+                        disabledContainerColor = palette.surfaceSubtle,
+                        disabledContentColor = palette.muted,
+                    ),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = if (isCompleting) {
+                                "${todo.title} を完了処理中"
+                            } else {
+                                "${todo.title} を完了にする"
+                            }
+                        },
+                ) {
+                    if (isCompleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.primary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("完了中…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = null,
+                            tint = palette.success,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("完了", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -583,9 +745,9 @@ private fun QueueTab(
     ) {
         item(key = "status_card") {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = palette.surfaceRaised,
-                border = BorderStroke(1.dp, palette.border),
+                border = BorderStroke(1.dp, palette.borderSubtle),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -620,7 +782,7 @@ private fun QueueTab(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = palette.accent,
+                                color = palette.primary,
                             )
                         }
                     }
@@ -637,7 +799,7 @@ private fun QueueTab(
                         val ok = state.connectionCheck.ok == true
                         Text(
                             text = msg,
-                            color = if (ok) palette.ok else palette.danger,
+                            color = if (ok) palette.success else palette.danger,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -652,10 +814,10 @@ private fun QueueTab(
                                 onClick = onRetryAll,
                                 enabled = !state.isSyncing,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -664,9 +826,12 @@ private fun QueueTab(
                             }
                             OutlinedButton(
                                 onClick = onPickFiles,
-                                border = BorderStroke(1.dp, palette.border),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, palette.borderControl),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.surfaceRaised,
+                                    contentColor = palette.onSurface,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -677,10 +842,10 @@ private fun QueueTab(
                             Button(
                                 onClick = onPickFiles,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -690,9 +855,12 @@ private fun QueueTab(
                             OutlinedButton(
                                 onClick = onTestConnection,
                                 enabled = !state.connectionCheck.checking,
-                                border = BorderStroke(1.dp, palette.border),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, palette.borderControl),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.surfaceRaised,
+                                    contentColor = palette.onSurface,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -747,9 +915,9 @@ private fun QueueTab(
         if (completedItems.isEmpty()) {
             item(key = "empty_history") {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = palette.surfaceRaised,
-                    border = BorderStroke(1.dp, palette.border),
+                    border = BorderStroke(1.dp, palette.borderSubtle),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
@@ -779,19 +947,19 @@ private fun QueueItemCard(
         item.status == QueueStatus.SUCCEEDED && item.hasShortfall ->
             Triple("不足あり", palette.danger, palette.dangerSubtle)
         item.status == QueueStatus.SUCCEEDED ->
-            Triple("完了", palette.ok, palette.okSubtle)
+            Triple("完了", palette.success, palette.successSubtle)
         item.status == QueueStatus.FAILED_PERMANENT ->
             Triple("失敗", palette.danger, palette.dangerSubtle)
         item.status == QueueStatus.UPLOADING ->
-            Triple("送信中", palette.accent, palette.accentSubtle)
+            Triple("送信中", palette.primary, palette.primarySubtle)
         else ->
-            Triple("待機中", palette.accent, palette.accentSubtle)
+            Triple("待機中", palette.warning, palette.warningSubtle)
     }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         color = palette.surfaceRaised,
-        border = BorderStroke(1.dp, palette.border),
+        border = BorderStroke(1.dp, palette.borderSubtle),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -811,9 +979,9 @@ private fun QueueItemCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(9999.dp))
                             .background(badgeBg)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = badgeLabel,
@@ -908,19 +1076,19 @@ private fun SettingsTab(
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = palette.onSurface,
         unfocusedTextColor = palette.onSurface,
-        focusedBorderColor = palette.accent,
-        unfocusedBorderColor = palette.border,
-        cursorColor = palette.accent,
-        focusedContainerColor = palette.surface,
-        unfocusedContainerColor = palette.surface,
+        focusedBorderColor = palette.primary,
+        unfocusedBorderColor = palette.borderControl,
+        cursorColor = palette.primary,
+        focusedContainerColor = palette.surfaceSunken,
+        unfocusedContainerColor = palette.surfaceSunken,
     )
 
     val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = palette.onAccent,
-        checkedTrackColor = palette.accent,
+        checkedThumbColor = palette.onPrimary,
+        checkedTrackColor = palette.primary,
         uncheckedThumbColor = palette.muted,
-        uncheckedTrackColor = palette.surface,
-        uncheckedBorderColor = palette.muted,
+        uncheckedTrackColor = palette.surfaceSunken,
+        uncheckedBorderColor = palette.borderControl,
     )
 
     Column(
@@ -932,9 +1100,9 @@ private fun SettingsTab(
     ) {
         // Card 1: Server connection
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -956,6 +1124,7 @@ private fun SettingsTab(
                     value = urlDraft,
                     onValueChange = { urlDraft = it },
                     singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
                     colors = textFieldColors,
                     placeholder = { Text(ButlerConfig.DEFAULT_SERVER_URL, color = palette.muted) },
                     modifier = Modifier.fillMaxWidth(),
@@ -964,7 +1133,7 @@ private fun SettingsTab(
                     val ok = state.connectionCheck.ok == true
                     Text(
                         text = msg,
-                        color = if (ok) palette.ok else palette.danger,
+                        color = if (ok) palette.success else palette.danger,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
@@ -976,10 +1145,10 @@ private fun SettingsTab(
                     Button(
                         onClick = { onSaveServerUrl(urlDraft) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
+                            containerColor = palette.primary,
+                            contentColor = palette.onPrimary,
                         ),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
@@ -989,9 +1158,12 @@ private fun SettingsTab(
                     OutlinedButton(
                         onClick = { onTestConnection(urlDraft) },
                         enabled = !state.connectionCheck.checking,
-                        border = BorderStroke(1.dp, palette.border),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.borderControl),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = palette.surfaceRaised,
+                            contentColor = palette.onSurface,
+                        ),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp),
@@ -1004,9 +1176,9 @@ private fun SettingsTab(
 
         // Card 2: Briefing & reminder push notifications (default ON)
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -1043,7 +1215,7 @@ private fun SettingsTab(
                     )
                 }
 
-                HorizontalDivider(thickness = 1.dp, color = palette.border)
+                HorizontalDivider(thickness = 1.dp, color = palette.borderSubtle)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1059,7 +1231,7 @@ private fun SettingsTab(
                             } else {
                                 "通知権限: 未許可"
                             },
-                            color = if (state.postNotificationsGranted) palette.ok else palette.danger,
+                            color = if (state.postNotificationsGranted) palette.success else palette.danger,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
@@ -1080,9 +1252,12 @@ private fun SettingsTab(
                         } else {
                             onRequestPostNotifications
                         },
-                        border = BorderStroke(1.dp, palette.border),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.borderControl),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = palette.surfaceRaised,
+                            contentColor = palette.onSurface,
+                        ),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(if (state.postNotificationsGranted) "通知設定" else "通知を許可")
@@ -1093,9 +1268,9 @@ private fun SettingsTab(
 
         // Card 3: Theme
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -1115,17 +1290,17 @@ private fun SettingsTab(
                     listOf(
                         ThemeMode.SYSTEM to "システム",
                         ThemeMode.DARK to "Sumi",
-                        ThemeMode.LIGHT to "Kinari",
+                        ThemeMode.LIGHT to "Yuki",
                     ).forEach { (mode, label) ->
                         val active = state.config.themeMode == mode
                         OutlinedButton(
                             onClick = { onSelectTheme(mode) },
-                            border = BorderStroke(1.dp, if (active) palette.accent else palette.border),
+                            border = BorderStroke(1.dp, if (active) palette.primary else palette.borderControl),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (active) palette.accentSubtle else palette.surface,
-                                contentColor = if (active) palette.accent else palette.onSurface,
+                                containerColor = if (active) palette.primarySubtle else palette.surfaceRaised,
+                                contentColor = if (active) palette.primary else palette.onSurface,
                             ),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -1144,9 +1319,9 @@ private fun SettingsTab(
 
         // Card 4: Auto-prompt deleting original photos after image document upload
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -1184,9 +1359,9 @@ private fun SettingsTab(
 
         // Card 5: Optional payment notification forwarding (default OFF)
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -1224,7 +1399,7 @@ private fun SettingsTab(
                 }
 
                 if (state.config.notificationForwardingEnabled) {
-                    HorizontalDivider(thickness = 1.dp, color = palette.border)
+                    HorizontalDivider(thickness = 1.dp, color = palette.borderSubtle)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1236,15 +1411,18 @@ private fun SettingsTab(
                             } else {
                                 "通知アクセス権限: 未許可"
                             },
-                            color = if (state.notificationAccessGranted) palette.ok else palette.danger,
+                            color = if (state.notificationAccessGranted) palette.success else palette.danger,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         OutlinedButton(
                             onClick = onOpenNotificationSettings,
-                            border = BorderStroke(1.dp, palette.border),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.borderControl),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = palette.surfaceRaised,
+                                contentColor = palette.onSurface,
+                            ),
+                            shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text("通知アクセス設定")
@@ -1264,6 +1442,7 @@ private fun SettingsTab(
                         },
                         minLines = 3,
                         maxLines = 6,
+                        shape = RoundedCornerShape(6.dp),
                         colors = textFieldColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1281,9 +1460,12 @@ private fun SettingsTab(
                                 onSaveNotificationAllowlist(parsed)
                                 allowlistSavedNotice = true
                             },
-                            border = BorderStroke(1.dp, palette.border),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.borderControl),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = palette.surfaceRaised,
+                                contentColor = palette.onSurface,
+                            ),
+                            shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text("許可リストを保存")
@@ -1291,7 +1473,7 @@ private fun SettingsTab(
                         if (allowlistSavedNotice) {
                             Text(
                                 text = "保存しました",
-                                color = palette.ok,
+                                color = palette.success,
                                 fontSize = 13.sp,
                             )
                         }
@@ -1302,9 +1484,9 @@ private fun SettingsTab(
 
         // Card 6: App info & self-update
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -1330,9 +1512,12 @@ private fun SettingsTab(
                 }
                 OutlinedButton(
                     onClick = onCheckUpdate,
-                    border = BorderStroke(1.dp, palette.border),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, palette.borderControl),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = palette.surfaceRaised,
+                        contentColor = palette.onSurface,
+                    ),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("更新を確認")

@@ -38,6 +38,12 @@ data class BriefingSnapshot(
     val notifications: List<PushNotificationItem>,
 )
 
+data class TodoCompleteResult(
+    val todo: BriefingTodoItem,
+    val briefing: BriefingSnapshot,
+    val seq: Long?,
+)
+
 object BriefingJsonParser {
     fun parsePushNotification(rawJson: String): PushNotificationItem? {
         val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
@@ -73,6 +79,10 @@ object BriefingJsonParser {
 
     fun parseBriefing(rawJson: String): BriefingSnapshot? {
         val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        return parseBriefing(obj)
+    }
+
+    fun parseBriefing(obj: JSONObject): BriefingSnapshot {
         val date = obj.optString("date", "")
         val latestSeq = obj.optLong("latest_seq", 0L)
         val count = obj.optInt("count", 0)
@@ -91,25 +101,44 @@ object BriefingJsonParser {
         )
     }
 
+    fun parseTodoCompleteResponse(rawJson: String): TodoCompleteResult? {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val todo = parseTodoItem(obj.optJSONObject("todo")) ?: return null
+        val briefingObj = obj.optJSONObject("briefing") ?: return null
+        val briefing = parseBriefing(briefingObj)
+        val seq = if (obj.has("seq") && !obj.isNull("seq")) {
+            obj.optLong("seq", -1L).takeIf { it > 0L }
+        } else {
+            null
+        }
+        return TodoCompleteResult(
+            todo = todo,
+            briefing = briefing,
+            seq = seq,
+        )
+    }
+
+    private fun parseTodoItem(obj: JSONObject?): BriefingTodoItem? {
+        if (obj == null) return null
+        val id = obj.optString("id", "").trim()
+        val title = obj.optString("title", "").trim()
+        if (id.isEmpty() || title.isEmpty()) return null
+        return BriefingTodoItem(
+            id = id,
+            title = title,
+            url = obj.optNullableString("url"),
+            due = obj.optNullableString("due"),
+            remindAt = obj.optNullableString("remind_at"),
+            source = obj.optNullableString("source"),
+            body = obj.optString("body", ""),
+        )
+    }
+
     private fun parseTodoList(arr: JSONArray?): List<BriefingTodoItem> {
         if (arr == null) return emptyList()
         return buildList(arr.length()) {
             for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").trim()
-                val title = obj.optString("title", "").trim()
-                if (id.isEmpty() || title.isEmpty()) continue
-                add(
-                    BriefingTodoItem(
-                        id = id,
-                        title = title,
-                        url = obj.optNullableString("url"),
-                        due = obj.optNullableString("due"),
-                        remindAt = obj.optNullableString("remind_at"),
-                        source = obj.optNullableString("source"),
-                        body = obj.optString("body", ""),
-                    ),
-                )
+                parseTodoItem(arr.optJSONObject(i))?.let(::add)
             }
         }
     }

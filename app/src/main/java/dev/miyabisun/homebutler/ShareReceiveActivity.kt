@@ -371,7 +371,7 @@ internal fun ShareBottomSheetOverlay(
         Surface(
             shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
             color = palette.surfaceRaised,
-            border = BorderStroke(1.dp, palette.border),
+            border = BorderStroke(1.dp, palette.borderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(
@@ -396,7 +396,7 @@ internal fun ShareBottomSheetOverlay(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp,
-                                color = palette.accent,
+                                color = palette.primary,
                             )
                             Text(
                                 text = state.message,
@@ -412,8 +412,8 @@ internal fun ShareBottomSheetOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val badgeBg = if (state.hasShortfall) palette.dangerSubtle else palette.okSubtle
-                            val badgeFg = if (state.hasShortfall) palette.danger else palette.ok
+                            val badgeBg = if (state.hasShortfall) palette.dangerSubtle else palette.successSubtle
+                            val badgeFg = if (state.hasShortfall) palette.danger else palette.success
                             val badgeText = when {
                                 state.hasShortfall -> "入金不足あり"
                                 state.isDocumentOnly -> "取り込み完了"
@@ -475,8 +475,11 @@ internal fun ShareBottomSheetOverlay(
                                 OutlinedButton(
                                     onClick = { onDeleteOriginalPhotos(state.deletablePhotoUris) },
                                     border = BorderStroke(1.dp, palette.danger),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger),
-                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = palette.dangerSubtle,
+                                        contentColor = palette.danger,
+                                    ),
+                                    shape = RoundedCornerShape(6.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp),
@@ -491,10 +494,10 @@ internal fun ShareBottomSheetOverlay(
                             Button(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
@@ -507,13 +510,13 @@ internal fun ShareBottomSheetOverlay(
                     is ShareSheetState.QueuedOffline -> {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(palette.accentSubtle)
+                                .clip(RoundedCornerShape(9999.dp))
+                                .background(palette.warningSubtle)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = "自動再送キューへ保存",
-                                color = palette.accent,
+                                color = palette.warning,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -538,10 +541,10 @@ internal fun ShareBottomSheetOverlay(
                             Button(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -550,9 +553,12 @@ internal fun ShareBottomSheetOverlay(
                             }
                             OutlinedButton(
                                 onClick = onOpenApp,
-                                border = BorderStroke(1.dp, palette.border),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, palette.borderControl),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.surfaceRaised,
+                                    contentColor = palette.onSurface,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -565,7 +571,7 @@ internal fun ShareBottomSheetOverlay(
                     is ShareSheetState.Failed -> {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(9999.dp))
                                 .background(palette.dangerSubtle)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
@@ -595,10 +601,10 @@ internal fun ShareBottomSheetOverlay(
                             Button(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
+                                    containerColor = palette.primary,
+                                    contentColor = palette.onPrimary,
                                 ),
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),
@@ -607,9 +613,12 @@ internal fun ShareBottomSheetOverlay(
                             }
                             OutlinedButton(
                                 onClick = onOpenApp,
-                                border = BorderStroke(1.dp, palette.border),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.onSurface),
-                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, palette.borderControl),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.surfaceRaised,
+                                    contentColor = palette.onSurface,
+                                ),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp),

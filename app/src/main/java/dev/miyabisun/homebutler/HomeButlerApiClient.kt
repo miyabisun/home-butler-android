@@ -1,5 +1,6 @@
 package dev.miyabisun.homebutler
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -142,6 +143,33 @@ class HomeButlerApiClient(
         return execute(request) { responseBody ->
             BriefingJsonParser.parseBriefing(responseBody)?.let { ApiResult.Success(it) }
                 ?: ApiResult.TransientError("ブリーフィングの解析に失敗しました")
+        }
+    }
+
+    fun completeTodo(
+        serverUrl: String,
+        todoId: String,
+    ): ApiResult<TodoCompleteResult> {
+        val base = normalizeServerUrl(serverUrl)
+            ?: return ApiResult.PermanentError("サーバー URL の形式が不正です")
+        val trimmedId = todoId.trim()
+        if (trimmedId.isEmpty()) {
+            return ApiResult.PermanentError("ToDo ID が不正です")
+        }
+        val baseHttpUrl = base.toHttpUrlOrNull()
+            ?: return ApiResult.PermanentError("サーバー URL の形式が不正です")
+        val targetUrl = baseHttpUrl.newBuilder()
+            .addPathSegments("api/todos")
+            .addPathSegment(trimmedId)
+            .addPathSegment("complete")
+            .build()
+        val request = Request.Builder()
+            .url(targetUrl)
+            .post(ByteArray(0).toRequestBody(null))
+            .build()
+        return execute(request) { responseBody ->
+            BriefingJsonParser.parseTodoCompleteResponse(responseBody)?.let { ApiResult.Success(it) }
+                ?: ApiResult.TransientError("完了結果の解析に失敗しました")
         }
     }
 

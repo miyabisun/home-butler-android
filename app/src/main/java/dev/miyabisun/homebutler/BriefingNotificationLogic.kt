@@ -13,6 +13,7 @@ object BriefingNotificationFilter {
     const val KIND_CALENDAR_LEAD = "calendar_lead"
     const val KIND_MORNING_BRIEFING = "morning_briefing"
     const val KIND_TODO_REMIND = "todo_remind"
+    const val KIND_BRIEFING_UPDATED = "briefing_updated"
 
     /**
      * Selects unseen notifications for display while enforcing:
@@ -57,6 +58,9 @@ object BriefingNotificationFilter {
         today: LocalDate?,
         zoneId: ZoneId,
     ): Boolean {
+        if (item.kind == KIND_BRIEFING_UPDATED) {
+            return false
+        }
         if (item.kind == KIND_MORNING_BRIEFING) {
             if (item.payloadCount != null && item.payloadCount <= 0) {
                 return false

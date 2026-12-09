@@ -16,56 +16,95 @@ import dev.miyabisun.homebutler.ThemeMode
 
 data class ButlerPalette(
     val isDark: Boolean,
+    // Surface layer
     val surface: Color,
-    val washBase: Color,
+    val surfaceSubtle: Color,
     val surfaceRaised: Color,
-    val border: Color,
+    val surfaceSunken: Color,
+    val scrim: Color,
+    // Text layer
     val onSurface: Color,
     val muted: Color,
-    val accent: Color,
-    val onAccent: Color,
-    val accentSubtle: Color,
+    // Border layer
+    val borderSubtle: Color,
+    val borderControl: Color,
+    // Interaction layer
+    val hover: Color,
+    val active: Color,
+    // Primary layer
+    val primary: Color,
+    val onPrimary: Color,
+    val primaryHover: Color,
+    val primarySubtle: Color,
+    val link: Color,
+    // Semantic layer
+    val success: Color,
+    val successSubtle: Color,
+    val onSuccess: Color,
+    val warning: Color,
+    val warningSubtle: Color,
+    val onWarning: Color,
     val danger: Color,
     val dangerSubtle: Color,
-    val ok: Color,
-    val okSubtle: Color,
-    val scrim: Color,
+    val onDanger: Color,
 )
 
 val SumiPalette = ButlerPalette(
     isDark = true,
-    surface = Color(0xFF141210),
-    washBase = Color(0xFF1C1916),
-    surfaceRaised = Color(0xFF24201C),
-    border = Color(0xFF3A332C),
-    onSurface = Color(0xFFF2ECE4),
-    muted = Color(0xFFA89E92),
-    accent = Color(0xFFD99B26),
-    onAccent = Color(0xFF1A1408),
-    accentSubtle = Color(0x28D99B26),
-    danger = Color(0xFFF06A6A),
-    dangerSubtle = Color(0xFF3B1E1B),
-    ok = Color(0xFF45C486),
-    okSubtle = Color(0xFF183326),
-    scrim = Color(0x80000000),
+    surface = Color(0xFF131517),
+    surfaceSubtle = Color(0xFF1A1D20),
+    surfaceRaised = Color(0xFF22262A),
+    surfaceSunken = Color(0xFF0E1012),
+    scrim = Color(0x99000000),
+    onSurface = Color(0xFFECEFF2),
+    muted = Color(0xFF97A0AA),
+    borderSubtle = Color(0xFF2D3238),
+    borderControl = Color(0xFF6D757F),
+    hover = Color(0x0FFFFFFF),
+    active = Color(0x1CFFFFFF),
+    primary = Color(0xFF7AA5D8),
+    onPrimary = Color(0xFF0D1A29),
+    primaryHover = Color(0xFF92B7E2),
+    primarySubtle = Color(0x297AA5D8),
+    link = Color(0xFF7FB0E5),
+    success = Color(0xFF4AC47C),
+    successSubtle = Color(0xFF152D20),
+    onSuccess = Color(0xFF0A2114),
+    warning = Color(0xFFE5A93B),
+    warningSubtle = Color(0xFF2D2310),
+    onWarning = Color(0xFF211604),
+    danger = Color(0xFFF26D6D),
+    dangerSubtle = Color(0xFF361A1B),
+    onDanger = Color(0xFF290A0A),
 )
 
-val KinariPalette = ButlerPalette(
+val YukiPalette = ButlerPalette(
     isDark = false,
-    surface = Color(0xFFFAF6EF),
-    washBase = Color(0xFFF6EFE0),
-    surfaceRaised = Color(0xFFFFFDF8),
-    border = Color(0xFFE3D9C9),
-    onSurface = Color(0xFF3A2F28),
-    muted = Color(0xFF6F6257),
-    accent = Color(0xFF9A6A00),
-    onAccent = Color(0xFFFFFDF8),
-    accentSubtle = Color(0x1A9A6A00),
-    danger = Color(0xFF9C2B1D),
-    dangerSubtle = Color(0xFFF9E9E4),
-    ok = Color(0xFF1B6B3A),
-    okSubtle = Color(0xFFE5F3EA),
-    scrim = Color(0x663A2F28),
+    surface = Color(0xFFF6F7F8),
+    surfaceSubtle = Color(0xFFEDEFF2),
+    surfaceRaised = Color(0xFFFFFFFF),
+    surfaceSunken = Color(0xFFF0F2F4),
+    scrim = Color(0x661C2024),
+    onSurface = Color(0xFF1C2024),
+    muted = Color(0xFF586069),
+    borderSubtle = Color(0xFFDCDFE4),
+    borderControl = Color(0xFF818891),
+    hover = Color(0x0F1C2024),
+    active = Color(0x1C1C2024),
+    primary = Color(0xFF2C4E78),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryHover = Color(0xFF213D60),
+    primarySubtle = Color(0x1A2C4E78),
+    link = Color(0xFF1D5A9E),
+    success = Color(0xFF176D3B),
+    successSubtle = Color(0xFFE7F5EC),
+    onSuccess = Color(0xFFFFFFFF),
+    warning = Color(0xFF8F5900),
+    warningSubtle = Color(0xFFFDF2D8),
+    onWarning = Color(0xFFFFFFFF),
+    danger = Color(0xFFB42921),
+    dangerSubtle = Color(0xFFFBEAE8),
+    onDanger = Color(0xFFFFFFFF),
 )
 
 val LocalButlerPalette = staticCompositionLocalOf { SumiPalette }
@@ -81,7 +120,7 @@ fun HomeButlerTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val palette = if (useDark) SumiPalette else KinariPalette
+    val palette = if (useDark) SumiPalette else YukiPalette
     val view = LocalView.current
     if (updateSystemBars && !view.isInEditMode) {
         SideEffect {
@@ -93,29 +132,43 @@ fun HomeButlerTheme(
     }
     val colorScheme = if (useDark) {
         darkColorScheme(
-            primary = palette.accent,
-            onPrimary = palette.onAccent,
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primarySubtle,
+            onPrimaryContainer = palette.primary,
             background = palette.surface,
             onBackground = palette.onSurface,
             surface = palette.surfaceRaised,
             onSurface = palette.onSurface,
-            surfaceVariant = palette.washBase,
+            surfaceVariant = palette.surfaceSubtle,
             onSurfaceVariant = palette.muted,
-            outline = palette.border,
+            outline = palette.borderControl,
+            outlineVariant = palette.borderSubtle,
             error = palette.danger,
+            onError = palette.onDanger,
+            errorContainer = palette.dangerSubtle,
+            onErrorContainer = palette.danger,
+            scrim = palette.scrim,
         )
     } else {
         lightColorScheme(
-            primary = palette.accent,
-            onPrimary = palette.onAccent,
+            primary = palette.primary,
+            onPrimary = palette.onPrimary,
+            primaryContainer = palette.primarySubtle,
+            onPrimaryContainer = palette.primary,
             background = palette.surface,
             onBackground = palette.onSurface,
             surface = palette.surfaceRaised,
             onSurface = palette.onSurface,
-            surfaceVariant = palette.washBase,
+            surfaceVariant = palette.surfaceSubtle,
             onSurfaceVariant = palette.muted,
-            outline = palette.border,
+            outline = palette.borderControl,
+            outlineVariant = palette.borderSubtle,
             error = palette.danger,
+            onError = palette.onDanger,
+            errorContainer = palette.dangerSubtle,
+            onErrorContainer = palette.danger,
+            scrim = palette.scrim,
         )
     }
 

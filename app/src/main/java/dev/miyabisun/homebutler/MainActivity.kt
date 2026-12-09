@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import dev.miyabisun.homebutler.ui.BriefingStateReducer
 import dev.miyabisun.homebutler.ui.BriefingUiState
 import dev.miyabisun.homebutler.ui.ConnectionCheckState
 import dev.miyabisun.homebutler.ui.HomeButlerTheme
@@ -26,6 +27,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: IngestQueueRepository
     private val apiClient = HomeButlerApiClient()
     private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private var briefingRefreshGen = 0L
 
     private var uiState by mutableStateOf(
         MainUiState(
@@ -73,7 +76,18 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     state = uiState,
                     onSelectTab = ::selectTab,
-                    onRefreshBriefing = { refreshBriefing(triggerNotifications = true) },
+                    onPullToRefreshBriefing = {
+                        refreshBriefing(triggerNotifications = true, isPullToRefresh = true)
+                    },
+                    onRetryBriefing = {
+                        refreshBriefing(triggerNotifications = true, isPullToRefresh = false)
+                    },
+                    onCompleteTodo = ::completeTodo,
+                    onDismissCompletedBanner = {
+                        uiState = uiState.copy(
+                            briefing = BriefingStateReducer.dismissCompletedBanner(uiState.briefing),
+                        )
+                    },
                     onOpenExternalUrl = ::openExternalUrl,
                     onDismissNotificationBanner = {
                         uiState = uiState.copy(
@@ -182,10 +196,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshBriefing(triggerNotifications: Boolean) {
-        uiState = uiState.copy(
-            briefing = uiState.briefing.copy(loading = true, errorMessage = null),
+    private fun refreshBriefing(
+        triggerNotifications: Boolean,
+        isPullToRefresh: Boolean = false,
+        force: Boolean = false,
+    ) {
+        val transition = BriefingStateReducer.startRefresh(
+            state = uiState.briefing,
+            isPullToRefresh = isPullToRefresh,
+            force = force,
         )
+        if (!transition.accepted) return
+        val myGen = ++briefingRefreshGen
+        uiState = uiState.copy(briefing = transition.state)
         ioExecutor.execute {
             val res = BriefingSyncCoordinator.syncBriefingCatchUp(
                 context = this,
@@ -193,27 +216,60 @@ class MainActivity : ComponentActivity() {
                 notifyEnabledOverride = if (triggerNotifications) null else false,
             )
             runOnUiThread {
-                uiState = when (res) {
-                    is ApiResult.Success -> uiState.copy(
-                        briefing = uiState.briefing.copy(
-                            loading = false,
-                            snapshot = res.data.snapshot,
-                            errorMessage = null,
-                        ),
+                if (myGen != briefingRefreshGen) return@runOnUiThread
+                val nextBriefing = when (res) {
+                    is ApiResult.Success -> BriefingStateReducer.finishRefreshSuccess(
+                        state = uiState.briefing,
+                        snapshot = res.data.snapshot,
                     )
-                    is ApiResult.TransientError -> uiState.copy(
-                        briefing = uiState.briefing.copy(
-                            loading = false,
-                            errorMessage = res.message,
-                        ),
+                    is ApiResult.TransientError -> BriefingStateReducer.finishRefreshError(
+                        state = uiState.briefing,
+                        message = res.message,
                     )
-                    is ApiResult.PermanentError -> uiState.copy(
-                        briefing = uiState.briefing.copy(
-                            loading = false,
-                            errorMessage = res.message,
-                        ),
+                    is ApiResult.PermanentError -> BriefingStateReducer.finishRefreshError(
+                        state = uiState.briefing,
+                        message = res.message,
                     )
                 }
+                uiState = uiState.copy(briefing = nextBriefing)
+            }
+        }
+    }
+
+    private fun completeTodo(todoId: String) {
+        val transition = BriefingStateReducer.startCompleteTodo(uiState.briefing, todoId)
+        if (!transition.accepted) return
+        val normalizedId = todoId.trim()
+        uiState = uiState.copy(briefing = transition.state)
+        val serverUrl = configStore.load().serverUrl
+        ioExecutor.execute {
+            val res = apiClient.completeTodo(serverUrl, normalizedId)
+            if (res is ApiResult.Success) {
+                val maxSeq = maxOf(res.data.seq ?: 0L, res.data.briefing.latestSeq)
+                BriefingSyncCoordinator.recordKnownSeq(this, maxSeq)
+            }
+            runOnUiThread {
+                val nextBriefing = when (res) {
+                    is ApiResult.Success -> {
+                        briefingRefreshGen++
+                        BriefingStateReducer.finishCompleteTodoSuccess(
+                            state = uiState.briefing,
+                            todoId = normalizedId,
+                            result = res.data,
+                        )
+                    }
+                    is ApiResult.TransientError -> BriefingStateReducer.finishCompleteTodoError(
+                        state = uiState.briefing,
+                        todoId = normalizedId,
+                        message = res.message,
+                    )
+                    is ApiResult.PermanentError -> BriefingStateReducer.finishCompleteTodoError(
+                        state = uiState.briefing,
+                        todoId = normalizedId,
+                        message = res.message,
+                    )
+                }
+                uiState = uiState.copy(briefing = nextBriefing)
             }
         }
     }
@@ -395,7 +451,7 @@ class MainActivity : ComponentActivity() {
             ),
         )
         BriefingStreamManager.onConfigChanged(this)
-        refreshBriefing(triggerNotifications = false)
+        refreshBriefing(triggerNotifications = false, isPullToRefresh = false, force = true)
     }
 
     private fun selectTheme(mode: ThemeMode) {

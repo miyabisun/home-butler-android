@@ -14,6 +14,14 @@ data class BriefingCatchUpOutcome(
 object BriefingSyncCoordinator {
     private val syncLock = Any()
 
+    fun recordKnownSeq(context: Context, seq: Long) {
+        if (seq <= 0L) return
+        val store = ButlerConfigStore(context)
+        synchronized(syncLock) {
+            store.advanceLastNotifiedSeq(seq)
+        }
+    }
+
     fun handleRealtimeNotification(
         context: Context,
         item: PushNotificationItem,

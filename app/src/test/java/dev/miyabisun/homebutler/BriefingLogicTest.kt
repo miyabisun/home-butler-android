@@ -156,4 +156,26 @@ class BriefingLogicTest {
         assertEquals("今週期限: 1 件", morningSpec.inboxLines[0])
         assertEquals("・自動車税の納付（期限: 2026-12-14）", morningSpec.inboxLines[1])
     }
+
+    @Test
+    fun filter_suppressesBriefingUpdatedSystemNotificationWhileAdvancingSeq() {
+        val items = listOf(
+            PushNotificationItem(
+                seq = 31,
+                kind = BriefingNotificationFilter.KIND_BRIEFING_UPDATED,
+                title = "ToDo 完了: 自動車税の納付",
+                body = "未完了 ToDo: 残り 1 件",
+                createdAt = "2026-12-09T01:00:00Z",
+            ),
+        )
+        val selection = BriefingNotificationFilter.selectForDisplay(
+            notifications = items,
+            lastNotifiedSeq = 30L,
+            todayDate = "2026-12-09",
+            latestSeqHint = 31L,
+            zoneId = ZoneId.of("Asia/Tokyo"),
+        )
+        assertTrue(selection.toDisplay.isEmpty())
+        assertEquals(31L, selection.newLastNotifiedSeq)
+    }
 }

@@ -151,7 +151,7 @@ object BriefingStreamManager {
             },
             onNotification = { item ->
                 val posted = BriefingSyncCoordinator.handleRealtimeNotification(ctx, item)
-                if (posted > 0) {
+                if (posted > 0 || item.kind == BriefingNotificationFilter.KIND_BRIEFING_UPDATED) {
                     notifyListeners()
                 }
             },

@@ -158,4 +158,83 @@ class BriefingClientAndSseTest {
         assertEquals("text/event-stream", req.getHeader("Accept"))
         assertEquals("20", req.getHeader("Last-Event-ID"))
     }
+
+    @Test
+    fun completeTodo_postsToCompleteEndpointAndParsesTodoBriefingAndSeq() {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "todo": {
+                    "id": "todo/1 2",
+                    "title": "自動車税の納付",
+                    "due": "2026-12-14",
+                    "body": "納付書あり"
+                  },
+                  "briefing": {
+                    "date": "2026-12-09",
+                    "latest_seq": 31,
+                    "count": 1,
+                    "open_todos": [
+                      {
+                        "id": "todo-2",
+                        "title": "歯医者予約",
+                        "body": ""
+                      }
+                    ],
+                    "due_this_week": [],
+                    "unread_reminders": [],
+                    "notifications": []
+                  },
+                  "seq": 31
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val res = apiClient.completeTodo(server.url("/").toString().trimEnd('/'), "todo/1 2")
+        assertTrue("Expected success, got $res", res is ApiResult.Success)
+        val data = (res as ApiResult.Success).data
+        assertEquals("todo/1 2", data.todo.id)
+        assertEquals("自動車税の納付", data.todo.title)
+        assertEquals(31L, data.seq)
+        assertEquals(31L, data.briefing.latestSeq)
+        assertEquals(1, data.briefing.count)
+        assertEquals(listOf("todo-2"), data.briefing.openTodos.map { it.id })
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/todos/todo%2F1%202/complete", req.path)
+    }
+
+    @Test
+    fun completeTodo_maps404And400ToPermanentErrorAnd502ToTransientError() {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+
+        server.enqueue(
+            MockResponse().setResponseCode(404).setBody("""{"error":"not_found","message":"todo not found"}"""),
+        )
+        val res404 = apiClient.completeTodo(baseUrl, "missing-id")
+        assertTrue("Expected PermanentError, got $res404", res404 is ApiResult.PermanentError)
+        assertEquals("HTTP 404: todo not found", (res404 as ApiResult.PermanentError).message)
+
+        server.enqueue(
+            MockResponse().setResponseCode(400).setBody("""{"error":"invalid","message":"invalid todo id"}"""),
+        )
+        val res400 = apiClient.completeTodo(baseUrl, "bad-id")
+        assertTrue("Expected PermanentError, got $res400", res400 is ApiResult.PermanentError)
+        assertEquals("HTTP 400: invalid todo id", (res400 as ApiResult.PermanentError).message)
+
+        server.enqueue(
+            MockResponse().setResponseCode(502).setBody("""{"error":"upstream","message":"todo-list unavailable"}"""),
+        )
+        val res502 = apiClient.completeTodo(baseUrl, "todo-1")
+        assertTrue("Expected TransientError, got $res502", res502 is ApiResult.TransientError)
+        assertEquals("HTTP 502: todo-list unavailable", (res502 as ApiResult.TransientError).message)
+
+        // Blank id fails fast without sending a request
+        val blankRes = apiClient.completeTodo(baseUrl, "   ")
+        assertTrue(blankRes is ApiResult.PermanentError)
+        assertEquals(3, server.requestCount)
+    }
 }

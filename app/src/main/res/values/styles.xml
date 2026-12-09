@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.HomeButler" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#141210</item>
+        <item name="android:windowBackground">#131517</item>
     </style>
 
     <style name="Theme.HomeButler.Sheet" parent="android:Theme.Material.NoActionBar">
